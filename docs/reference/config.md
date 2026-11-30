@@ -58,8 +58,9 @@ dependency_roots=../libs/acme
 ### Packages that span roots
 
 - A Python namespace package contributed by several roots is one package entity. Its `roots` metadata lists every contributing root.
-- A regular Python package (one with `__init__.py`) wins over a same-named directory without `__init__.py` in another root, as it does in Python's import system. The modules in the shadowed directory stay indexed but have no parent package, and `deputy sync` reports a warning.
-- Two regular packages with the same name in different roots are both indexed as separate packages, and `deputy sync` reports a warning naming each root's directory and kind. Python imports only the first one on its path, so lookups can show modules Python would not import.
+- A regular Python package (one with `__init__.py`) wins over a same-named directory without `__init__.py` in another root, as it does in Python's import system. The shadowed directory's modules are not indexed, and `deputy sync` reports a warning.
+- When two roots contain a regular Python package with the same name, the first one wins and the others are not indexed, as on `sys.path`. Project roots come first, then source roots, generated roots and dependency roots, each in the order listed. `deputy sync` reports a warning naming the root it used and the roots it ignored. Reorder the roots to change the winner; the next `deputy sync` applies it.
+- Declaration roots are not part of this order, because Python does not import stubs.
 - These warnings are printed to standard error and written to `.deputy/deputy.log`. `--quiet`, or `log_level=ERROR`, suppresses them.
 - Java packages declared in two named modules are separate package entities, one per module, each listing only its own classes. Their `module_name` metadata names the module.
 

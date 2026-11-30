@@ -51,6 +51,7 @@ from deputy.tools.utils import (
     _is_stale,
     _open_database,
     _process_files,
+    _root_order,
 )
 from deputy.utils.config_file import read_config, write_config
 from deputy.utils.git import get_current_branch
@@ -110,6 +111,11 @@ def run_sync(
     file_hashes, changed, mtime_only, deleted = _detect_file_changes(
         files, tracked, base_path, force
     )
+    root_order_key = f"root_order:{branch}"
+    root_order = _root_order(scope)
+    root_order_changed = (
+        bool(tracked) and get_metadata(conn, root_order_key) != root_order
+    )
 
     logger.debug(
         "changes — new/modified=%d, mtime_only=%d, deleted=%d",
@@ -121,13 +127,13 @@ def run_sync(
     dep_ids = _sync_deps_if_needed(conn, ctx, base_path, sync_deps, force_deps)
     upsert_branch_entities(conn, branch, dep_ids)
 
-    if not changed and not deleted and not mtime_only:
+    if not changed and not deleted and not mtime_only and not root_order_changed:
         conn.commit()
         conn.close()
         logger.info("sync complete — no project changes")
         return
 
-    if not changed:
+    if not changed and not root_order_changed:
         for fmeta in files:
             if fmeta.logical_path in mtime_only:
                 update_mtime(conn, branch, fmeta.logical_path, fmeta.mtime)
@@ -180,6 +186,7 @@ def run_sync(
                 file_hashes[fmeta.logical_path],
                 fmeta.mtime,
             )
+    set_metadata(conn, root_order_key, root_order)
 
     conn.commit()
     conn.close()

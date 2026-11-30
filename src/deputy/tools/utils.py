@@ -17,6 +17,7 @@ from deputy.database.sqlite import (
     get_branch_files,
     get_entity_by_id,
     get_entity_ids_by_fqn,
+    get_metadata,
     init_schema,
     open_database,
 )
@@ -161,6 +162,22 @@ def _detect_file_changes(
     return file_hashes, changed, mtime_only, deleted
 
 
+def _in_path_order(
+    ctx, linked_roots: list[tuple[EntityRegistry, dict[str, str]]]
+) -> list[EntityRegistry]:
+    rank: dict[tuple[str, str], int] = {}
+    for index, root in enumerate(ctx.analysis_scope.roots):
+        rank.setdefault((root.kind, os.path.abspath(root.path)), index)
+    ordered = sorted(
+        (
+            (rank.get((meta["root_kind"], meta["root_path"]), len(rank)), position)
+            for position, (_, meta) in enumerate(linked_roots)
+            if meta["root_kind"] != "declaration"
+        )
+    )
+    return [linked_roots[position][0] for _, position in ordered]
+
+
 def _process_files(
     ctx,
     files: list,
@@ -256,7 +273,7 @@ def _process_files(
 
         if lang == "python":
             apply_regular_package_precedence(
-                [registry for registry, _ in linked_roots], root_labels=root_labels
+                _in_path_order(ctx, linked_roots), root_labels=root_labels
             )
         for registry, root_metadata in linked_roots:
             for entity in registry.values():
@@ -312,17 +329,22 @@ def _process_files(
     return records, relpath_to_fqn
 
 
+def _root_order(scope) -> str:
+    return json.dumps([[root.kind, root.path] for root in scope.roots])
+
+
 def _is_stale(conn, branch, base_path):
-    ctx = create_context(
-        base_path,
-        conn,
-        scope=analysis_scope_from_config(base_path, read_config()),
-    )
+    scope = analysis_scope_from_config(base_path, read_config())
+    ctx = create_context(base_path, conn, scope=scope)
     files = get_source_files(ctx)
     tracked = get_branch_files(conn, branch)
 
     if not tracked:
         logger.debug("stale check: no tracked files, needs sync")
+        return True
+
+    if get_metadata(conn, f"root_order:{branch}") != _root_order(scope):
+        logger.debug("stale check: root order changed")
         return True
 
     current_paths = {f.logical_path for f in files}
