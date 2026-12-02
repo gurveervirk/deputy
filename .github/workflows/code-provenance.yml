@@ -97,7 +97,7 @@ jobs:
           echo "$RUNNER_TEMP/scanoss-bin" >> "$GITHUB_PATH"
       - name: Scan changed source
         id: scan
-        if: steps.changed.outputs.count != '0'
+        if: inputs.changed_since == '' || steps.changed.outputs.count != '0'
         continue-on-error: ${{ inputs.tolerate_unavailable == true }}
         uses: scanoss/gha-code-scan@d3c8f659544885761c8e3b96743ea14b830474aa
         with:
@@ -115,7 +115,7 @@ jobs:
           matchAnnotations: true
           debug: true
       - name: Report scan outcome
-        if: always() && (steps.scan.outcome == 'failure' || steps.changed.outputs.count == '0')
+        if: always() && (steps.scan.outcome == 'failure' || (inputs.changed_since != '' && steps.changed.outputs.count == '0'))
         env:
           SCAN_OUTCOME: ${{ steps.scan.outcome }}
           TOLERATED: ${{ inputs.tolerate_unavailable == true }}
