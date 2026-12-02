@@ -508,9 +508,8 @@ def test_regular_package_wins_over_namespace_portion_in_another_root(tmp_path):
     packages = [r for r in records if r["full_path"] == "ns"]
     assert [r["type"] for r in packages] == ["PACKAGE"]
     modules = {r["full_path"]: r for r in records if r["type"] == "PYTHON_MODULE"}
-    assert set(modules) == {"ns.a", "ns.b"}
+    assert set(modules) == {"ns.a"}
     assert modules["ns.a"]["parent_id"] == packages[0]["id"]
-    assert modules["ns.b"]["parent_id"] is None
 
 
 def test_regular_package_precedence_is_root_order_independent(tmp_path):
@@ -545,8 +544,7 @@ def test_regular_package_precedence_survives_rehydration(tmp_path):
     restored = build_context_from_records(records)
 
     (package_id,) = restored.entity_registry.get_ids_by_fqn("ns")
-    (shadowed_id,) = restored.entity_registry.get_ids_by_fqn("ns.b")
-    assert restored.entity_registry.get(shadowed_id).parent_id is None
+    assert restored.entity_registry.get_ids_by_fqn("ns.b") == set()
     (kept_id,) = restored.entity_registry.get_ids_by_fqn("ns.a")
     assert restored.entity_registry.get(kept_id).parent_id == package_id
 
@@ -574,11 +572,11 @@ def test_same_named_regular_packages_warning_names_root_directories(tmp_path, ca
         for r in caplog.records
         if "defined in more than one root" in r.getMessage()
     ]
-    assert len(messages) == 1
-    assert (
-        f"({os.path.abspath(project)} [project], "
-        f"{os.path.abspath(generated)} [generated])"
-    ) in messages[0]
+    assert messages == [
+        "regular package 'acme' is defined in more than one root; using "
+        f"{os.path.abspath(project)} [project], "
+        f"ignoring {os.path.abspath(generated)} [generated]"
+    ]
 
 
 def test_java_package_shared_by_two_named_modules_stays_separate(tmp_path):
@@ -610,3 +608,208 @@ def test_java_package_shared_by_two_named_modules_stays_separate(tmp_path):
             for unit_id in json.loads(package["metadata_json"])["compilation_unit_ids"]
         }
         assert classes == {class_name}
+
+
+def _two_acme_sources(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "main.py").write_text("from acme import one\n")
+    sources = []
+    for name in ("left", "right"):
+        root = tmp_path / name
+        (root / "acme").mkdir(parents=True)
+        (root / "acme" / "__init__.py").write_text("")
+        (root / "acme" / f"{name}_only.py").write_text("VALUE = 1\n")
+        sources.append(root)
+    return project, sources
+
+
+def _python_modules(context, project):
+    records, _ = _process_files(context, get_source_files(context), str(project))
+    return {
+        record["full_path"]: json.loads(record["metadata_json"]).get(
+            "root_path", "project"
+        )
+        for record in records
+        if record["type"] in ("PACKAGE", "PYTHON_MODULE")
+    }
+
+
+def test_first_configured_source_root_wins_for_same_named_regular_packages(
+    tmp_path, caplog
+):
+    project, (left, right) = _two_acme_sources(tmp_path)
+    for winner, loser in ((left, right), (right, left)):
+        scope = AnalysisScope(
+            project_roots=[str(project)],
+            source_roots=[str(winner), str(loser)],
+            selected_languages=["python"],
+            selected_file_extensions=[".py"],
+        )
+        context = create_context(str(project), None, scope=scope)
+        caplog.clear()
+
+        with caplog.at_level(logging.WARNING, logger="deproc"):
+            modules = _python_modules(context, project)
+
+        assert modules["acme"] == os.path.abspath(winner)
+        assert f"acme.{winner.name}_only" in modules
+        assert f"acme.{loser.name}_only" not in modules
+        assert [
+            r.getMessage()
+            for r in caplog.records
+            if "defined in more than one root" in r.getMessage()
+        ] == [
+            "regular package 'acme' is defined in more than one root; using "
+            f"{os.path.abspath(winner)} [source], "
+            f"ignoring {os.path.abspath(loser)} [source]"
+        ]
+
+
+def test_project_root_wins_over_a_source_root(tmp_path):
+    project, (left, _) = _two_acme_sources(tmp_path)
+    (project / "acme").mkdir()
+    (project / "acme" / "__init__.py").write_text("")
+    scope = AnalysisScope(
+        project_roots=[str(project)],
+        source_roots=[str(left)],
+        selected_languages=["python"],
+        selected_file_extensions=[".py"],
+    )
+    context = create_context(str(project), None, scope=scope)
+
+    modules = _python_modules(context, project)
+
+    assert modules["acme"] == "project"
+    assert "acme.left_only" not in modules
+
+
+def test_declaration_roots_are_left_out_of_package_precedence(tmp_path, caplog):
+    project = tmp_path / "project"
+    typings = tmp_path / "typings"
+    (project / "acme").mkdir(parents=True)
+    (project / "acme" / "__init__.py").write_text("")
+    (project / "acme" / "core.py").write_text("VALUE = 1\n")
+    (typings / "acme").mkdir(parents=True)
+    (typings / "acme" / "__init__.pyi").write_text("")
+    (typings / "acme" / "core.pyi").write_text("VALUE: int\n")
+    scope = AnalysisScope(
+        project_roots=[str(project)],
+        declaration_roots=[str(typings)],
+        selected_languages=["python"],
+        selected_file_extensions=[".py", ".pyi"],
+    )
+    context = create_context(str(project), None, scope=scope)
+
+    with caplog.at_level(logging.WARNING, logger="deproc"):
+        records, _ = _process_files(context, get_source_files(context), str(project))
+
+    roots = sorted(
+        json.loads(record["metadata_json"]).get("root_kind", "project")
+        for record in records
+        if record["full_path"] == "acme.core"
+    )
+    assert roots == ["declaration", "project"]
+    assert not any(
+        "defined in more than one root" in r.getMessage() for r in caplog.records
+    )
+
+
+def test_reordering_source_roots_changes_the_winner_on_the_next_sync(
+    tmp_path, monkeypatch
+):
+    project, (left, right) = _two_acme_sources(tmp_path)
+    db_path = tmp_path / "deputy.db"
+    conn = open_database(str(db_path))
+    init_schema(conn)
+    set_metadata(conn, "base_path", str(project))
+    conn.commit()
+    conn.close()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "deputy.tools.core._open_database",
+        lambda: open_database(str(db_path)),
+    )
+    monkeypatch.setattr("deputy.tools.core.get_current_branch", lambda: "main")
+
+    def sync_with(first, second):
+        (tmp_path / ".deputyconfig").write_text(
+            f"source_roots={first}{os.pathsep}{second}\n"
+        )
+        run_sync(force=False, sync_deps=False)
+        conn = open_database(str(db_path))
+        names = {
+            row[0]
+            for row in conn.execute(
+                "SELECT full_path FROM entities WHERE full_path LIKE 'acme.%'"
+            )
+        }
+        conn.close()
+        return names
+
+    assert sync_with(left, right) == {"acme.left_only", "acme.left_only.VALUE"}
+    assert sync_with(right, left) == {"acme.right_only", "acme.right_only.VALUE"}
+    assert sync_with(right, left) == {"acme.right_only", "acme.right_only.VALUE"}
+
+
+def test_sync_reprocesses_only_when_the_root_order_is_new_or_changed(
+    tmp_path, monkeypatch
+):
+    project, (left, right) = _two_acme_sources(tmp_path)
+    db_path = tmp_path / "deputy.db"
+    conn = open_database(str(db_path))
+    init_schema(conn)
+    set_metadata(conn, "base_path", str(project))
+    conn.commit()
+    conn.close()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "deputy.tools.core._open_database",
+        lambda: open_database(str(db_path)),
+    )
+    monkeypatch.setattr("deputy.tools.core.get_current_branch", lambda: "main")
+    calls = []
+    monkeypatch.setattr(
+        "deputy.tools.core._process_files",
+        lambda *args, **kwargs: calls.append(1) or _process_files(*args, **kwargs),
+    )
+    (tmp_path / ".deputyconfig").write_text(f"source_roots={left}{os.pathsep}{right}\n")
+
+    run_sync(force=False, sync_deps=False)
+    run_sync(force=False, sync_deps=False)
+    assert len(calls) == 1
+
+    conn = open_database(str(db_path))
+    conn.execute("DELETE FROM metadata WHERE key = 'root_order:main'")
+    conn.commit()
+    conn.close()
+    run_sync(force=False, sync_deps=False)
+    run_sync(force=False, sync_deps=False)
+    assert len(calls) == 2
+
+
+def test_auto_sync_treats_a_reordered_root_list_as_stale(tmp_path, monkeypatch):
+    from deputy.tools.utils import _is_stale
+
+    project, (left, right) = _two_acme_sources(tmp_path)
+    db_path = tmp_path / "deputy.db"
+    conn = open_database(str(db_path))
+    init_schema(conn)
+    set_metadata(conn, "base_path", str(project))
+    conn.commit()
+    conn.close()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "deputy.tools.core._open_database",
+        lambda: open_database(str(db_path)),
+    )
+    monkeypatch.setattr("deputy.tools.core.get_current_branch", lambda: "main")
+    config = tmp_path / ".deputyconfig"
+    config.write_text(f"source_roots={left}{os.pathsep}{right}\n")
+    run_sync(force=False, sync_deps=False)
+
+    conn = open_database(str(db_path))
+    assert _is_stale(conn, "main", str(project)) is False
+    config.write_text(f"source_roots={right}{os.pathsep}{left}\n")
+    assert _is_stale(conn, "main", str(project)) is True
+    conn.close()

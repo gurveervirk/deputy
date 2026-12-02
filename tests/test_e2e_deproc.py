@@ -7,7 +7,7 @@ from deproc.core.context import Context
 from deproc.core.interfaces.resolver import ResolutionStatus
 
 from deputy import pin_inheritance
-from deputy.core import create_context
+from deputy.core import analysis_scope_from_config, create_context
 from deputy.database.sqlite import (
     get_branch_entities,
     get_direct_bases,
@@ -38,7 +38,7 @@ from deputy.tools.inheritance import (
     resolve_all_inherits,
 )
 from deputy.tools.resolve import InteractiveResolver
-from deputy.tools.utils import _process_files
+from deputy.tools.utils import _process_files, _root_order
 from deputy.utils.storage import compute_sha256, get_source_files
 
 
@@ -1131,6 +1131,11 @@ class TestJavaTypeReferenceEndToEnd:
                 compute_sha256(str(path)),
                 path.stat().st_mtime,
             )
+        set_metadata(
+            conn,
+            "root_order:main",
+            _root_order(analysis_scope_from_config(str(project), {})),
+        )
         assert conn.execute("SELECT COUNT(*) FROM class_bases").fetchone()[0] == 0
         conn.commit()
         conn.close()

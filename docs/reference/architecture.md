@@ -53,7 +53,7 @@ SQLite database (.deputy.db)
 
 ## Analysis roots
 
-`analysis_scope_from_config` turns the roots and selection keys in `.deputyconfig` into a deproc `AnalysisScope`. `_process_files` then parses and links each language and root with its own context, merges the per-root results into one registry for the language, and applies Python's rule that a regular package wins over a same-named namespace portion in another root before persisting. Language semantics stay in deproc. deputy owns the configuration, the root-qualified file keys, and the persisted root metadata. See [Configuration](config.md#analysis-roots).
+`analysis_scope_from_config` turns the roots and selection keys in `.deputyconfig` into a deproc `AnalysisScope`. `_process_files` then parses and links each language and root with its own context, merges the per-root results into one registry for the language, and applies Python's package precedence before persisting: a regular package wins over a same-named namespace portion in another root, and among same-named regular packages the first root in path order wins. Language semantics stay in deproc. deputy owns the configuration, the root-qualified file keys, and the persisted root metadata. See [Configuration](config.md#analysis-roots).
 
 ## Dependencies
 
