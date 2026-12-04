@@ -25,7 +25,7 @@ Pushing a tag named `v<version>` runs `.github/workflows/publish.yml`, which val
 - [ ] Push the tag; `publish.yml` runs `validate-release`, then `test`, `clean-install` and `provenance`, then `publish`
 - [ ] Check the `provenance` job: a completed scan, a notice that nothing changed, or a warning that the scanner was unavailable
 - [ ] Confirm the new version is visible on PyPI and installs in a clean environment
-- [ ] Publish the GitHub release for the tag with the release notes
+- [ ] The release notes are in the annotated tag message; GitHub releases are not published
 - [ ] The `docs` workflow deploys the site when `docs/**` or `mkdocs.yml` change on `main`; confirm it succeeded if docs changed
 
 ## After release
