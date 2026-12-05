@@ -34,7 +34,8 @@ deputy is a Python/Java code intelligence CLI built on deproc (`../deproc`), the
 - Use `.github/pull_request_template.md`; keep the description in step with the final diff.
 - Title format: `<type>[scope]: <imperative description>`, lowercase type, no trailing period.
 - State compatibility and dependency impact, prerequisite PRs, and branch dependencies. Give a specific review focus.
-- Open the pull request as a draft (`gh pr create --draft`). Code Provenance skips drafts. When the work is final and the other checks are green, mark it ready with `gh pr ready` to start the scan.
+- Open the pull request as a draft (`gh pr create --draft`). Code Provenance and CodeRabbit skip drafts. When the work is final and the other checks are green, mark it ready with `gh pr ready` to start the scan and the CodeRabbit review.
+- Fix or reply to each CodeRabbit comment before handing off. Its review is not a required check.
 - After opening, wait for checks with `gh pr checks --watch --fail-fast`; hand off only when green, or report the failing gate. If Code Provenance fails because the scanner is rate-limited, report the retry time instead of waiting; it is not a required check, and a release scan that cannot complete warns instead of blocking.
 - Keep titles, descriptions, and comments free of private planning information.
 
