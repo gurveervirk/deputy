@@ -42,6 +42,8 @@ Task branches may be merged into `integration` so unapproved work can be tested 
 
 Code Provenance runs only for pull requests against `main`, and skips draft pull requests. Open the pull request as a draft while iterating and mark it ready for review when it is final; that starts the scan. Pushes after that re-scan, and a newer push cancels a scan still in progress. The scan is not a required check, so a failure from an unavailable scanner (for example a rate limit) does not block the merge. It does not block a release either: `publish.yml` scans only the files changed since the previous tag, and if the scanner is unavailable it warns and publishes. Rerun a failed scan with `gh run rerun <run-id> --failed`, or start a scan by hand with the `workflow_dispatch` trigger, optionally narrowed with `changed_since` and `changed_path`. The `docs` workflow runs only on pushes to `main`.
 
+CodeRabbit reviews pull requests against `main` and skips drafts, so marking a pull request ready also starts its review. It reads `AGENTS.md` and `CLAUDE.md` for the project's rules, and its settings are in `.coderabbit.yaml`. Its review is not a required check.
+
 ## Commits
 
 Use a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) tag on a single-line message, with an optional scope:
