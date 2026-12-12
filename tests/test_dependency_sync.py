@@ -5,7 +5,12 @@ import shutil
 from typer.testing import CliRunner
 
 from deputy import app
-from deputy.database.sqlite import init_schema, open_database, set_metadata
+from deputy.database.sqlite import (
+    init_schema,
+    open_database,
+    set_metadata,
+    upsert_inheritance_pin,
+)
 from deputy.tools.core import run_sync
 
 
@@ -410,14 +415,14 @@ def _replace_shipping(site_packages, version, rates_source):
     (site_packages / "acme_shipping" / "rates.py").write_text(rates_source)
 
 
-def _inherited_members(conn, class_path="app.AcmeCarrier"):
+def _inherited_members(conn, class_path="app.AcmeCarrier", branch="main"):
     rows = conn.execute(
         "SELECT e.name FROM entities e "
         "JOIN branch_entities be ON be.entity_id = e.id "
-        "WHERE be.branch_name = 'main' "
+        "WHERE be.branch_name = ? "
         "AND json_extract(e.metadata_json, '$.inherited') = 1 "
         "AND e.full_path LIKE ?",
-        (f"{class_path}.%",),
+        (branch, f"{class_path}.%"),
     )
     return {row["name"] for row in rows}
 
@@ -525,3 +530,99 @@ def test_cli_lists_new_inherited_members_after_dependency_upgrade(
     assert _cli_finds("app.AcmeCarrier.label")
     assert _cli_finds("app.AcmeCarrier.cancel")
     assert not _cli_finds("app.AcmeCarrier.track")
+
+
+OLD_CARRIER = "class OldCarrier:\n    def legacy_quote(self):\n        return 0\n"
+
+
+def _make_pinned_carrier_project(tmp_path, monkeypatch):
+    project, venv, site_packages = _make_project(tmp_path)
+    _install_package(
+        site_packages,
+        "acme-shipping",
+        "acme_shipping",
+        {"rates": CARRIER_V1, "legacy": OLD_CARRIER},
+    )
+    (project / "app.py").write_text(APP_CARRIER)
+    _sync_with_dependencies(tmp_path, monkeypatch, project, venv).close()
+
+    _on_branch(monkeypatch, "feature")
+    run_sync(force=True, sync_deps=True)
+    conn = open_database(str(tmp_path / "deputy.db"))
+    ids = {
+        row["full_path"]: row["id"]
+        for row in conn.execute(
+            "SELECT id, full_path FROM entities WHERE full_path IN "
+            "('app.AcmeCarrier', 'acme_shipping.legacy.OldCarrier')"
+        )
+    }
+    upsert_inheritance_pin(
+        conn,
+        ids["app.AcmeCarrier"],
+        "Carrier",
+        ids["acme_shipping.legacy.OldCarrier"],
+        "feature",
+    )
+    conn.commit()
+    conn.close()
+    run_sync(force=True, sync_deps=True)
+    return project, site_packages
+
+
+def _on_branch(monkeypatch, branch):
+    monkeypatch.setattr("deputy.tools.core.get_current_branch", lambda: branch)
+
+
+def _remove_shipping(site_packages):
+    shutil.rmtree(site_packages / "acme_shipping")
+    for dist_info in site_packages.glob("acme-shipping-*.dist-info"):
+        shutil.rmtree(dist_info)
+
+
+def _feature_pins(conn):
+    return [
+        (row["base_name"], row["branch_name"])
+        for row in conn.execute("SELECT * FROM inheritance_pins")
+    ]
+
+
+def test_pin_on_another_branch_survives_removal_of_its_target_package(
+    tmp_path, monkeypatch
+):
+    project, site_packages = _make_pinned_carrier_project(tmp_path, monkeypatch)
+    conn = open_database(str(tmp_path / "deputy.db"))
+    assert _class_bases(conn) == [("acme_shipping.legacy.OldCarrier", True, False)]
+    conn.close()
+
+    _on_branch(monkeypatch, "main")
+    _remove_shipping(site_packages)
+    conn = _resync(tmp_path)
+    assert _feature_pins(conn) == [("Carrier", "feature")]
+    conn.close()
+
+    (project / "app.py").write_text(APP_CARRIER + "\n\nclass Extra:\n    pass\n")
+    conn = _resync(tmp_path)
+    assert _feature_pins(conn) == [("Carrier", "feature")]
+
+
+def test_pin_applies_again_when_its_target_package_returns(tmp_path, monkeypatch):
+    _project, site_packages = _make_pinned_carrier_project(tmp_path, monkeypatch)
+
+    _remove_shipping(site_packages)
+    conn = _resync(tmp_path)
+    assert [(resolved, dangling) for _, resolved, dangling in _class_bases(conn)] == [
+        (False, False)
+    ]
+    conn.close()
+
+    _install_package(
+        site_packages,
+        "acme-shipping",
+        "acme_shipping",
+        {"rates": CARRIER_V1, "legacy": OLD_CARRIER},
+    )
+    conn = _resync(tmp_path)
+
+    assert _class_bases(conn) == [("acme_shipping.legacy.OldCarrier", True, False)]
+    assert _inherited_members(conn, branch="feature") == {"legacy_quote"}
+    assert _feature_pins(conn) == [("Carrier", "feature")]

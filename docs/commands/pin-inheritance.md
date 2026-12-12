@@ -59,4 +59,4 @@ After pinning or removing a pin, deputy:
 2. Re-runs eager inherited member resolution across all classes
 3. `INHERITED_MEMBER` entities are re-created to reflect the updated MRO
 
-Pins are branch-scoped - pinning on `main` does not affect other branches.
+Pins are branch-scoped - pinning on `main` does not affect other branches. A pin is kept while its target class is missing, for example while the package that defines it is uninstalled, and applies again when the class returns.
