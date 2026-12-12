@@ -23,7 +23,7 @@ deputy sync [--force] [--force-deps] [--sync-deps] [--no-sync-deps]
 
 ## Behaviour
 
-- **Incremental by default**: only files whose content hash changed since the last sync are re-parsed.
+- **Incremental by default**: only files whose content hash changed since the last sync are re-parsed. When dependency sync re-indexes or removes a package that has entities, the project is re-parsed too, so inherited members and resolved bases follow the installed version.
 - **Configured roots**: besides the project directory, `deputy sync` indexes the directories in `source_roots`, `generated_roots`, `declaration_roots` and `dependency_roots`, and applies `analysis_languages`, `analysis_extensions` and `analysis_exclusions`. See [Analysis roots](../reference/config.md#analysis-roots).
 - **`--sync-deps`** indexes each dependency package's top-level modules as separate entities tagged with `source: "dependency"`. Editable (path-based) dependencies are followed to their source directories.
 - **Full rebuild**: `deputy sync --force --force-deps` re-parses every project file and re-indexes every dependency package.

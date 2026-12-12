@@ -124,16 +124,24 @@ def run_sync(
         len(deleted),
     )
 
-    dep_ids = _sync_deps_if_needed(conn, ctx, base_path, sync_deps, force_deps)
+    dep_ids, deps_changed = _sync_deps_if_needed(
+        conn, ctx, base_path, sync_deps, force_deps
+    )
     upsert_branch_entities(conn, branch, dep_ids)
 
-    if not changed and not deleted and not mtime_only and not root_order_changed:
+    if (
+        not changed
+        and not deleted
+        and not mtime_only
+        and not root_order_changed
+        and not deps_changed
+    ):
         conn.commit()
         conn.close()
         logger.info("sync complete — no project changes")
         return
 
-    if not changed and not root_order_changed:
+    if not changed and not root_order_changed and not deps_changed:
         for fmeta in files:
             if fmeta.logical_path in mtime_only:
                 update_mtime(conn, branch, fmeta.logical_path, fmeta.mtime)
@@ -199,13 +207,19 @@ def run_sync(
 
 def _sync_deps_if_needed(
     conn, ctx, base_path, sync_deps_override, force_deps
-) -> list[str]:
+) -> tuple[list[str], bool]:
+    """Sync installed dependencies and return their entity ids.
+
+    Returns:
+        The ids, and whether a package that has or had entities was reprocessed
+        or removed.
+    """
     if sync_deps_override is None:
         sync_deps = read_config().get("sync_deps") == "true"
     else:
         sync_deps = sync_deps_override
     if not sync_deps:
-        return []
+        return [], False
 
     console.print("[dim]sync_deps: enabled, syncing packages...[/dim]")
     logger.info("dependency sync started")
@@ -214,12 +228,12 @@ def _sync_deps_if_needed(
     venv_path = detect_venv(base_path, file_config)
     if not venv_path:
         logger.warning("sync_deps enabled but no venv found")
-        return []
+        return [], False
 
     site_packages = find_site_packages(venv_path)
     if not site_packages:
         logger.warning("sync_deps enabled but site-packages not found in %s", venv_path)
-        return []
+        return [], False
 
     max_files = int(file_config.get("max_dep_files", "5000"))
     packages = list_installed_packages(site_packages)
@@ -230,6 +244,7 @@ def _sync_deps_if_needed(
     entity_ids_by_package = get_dependency_entity_ids_by_package(conn)
     current_names = set()
     all_ids: list[str] = []
+    changed = False
     for pkg in packages:
         current_names.add(pkg.name)
         logger.debug(
@@ -260,14 +275,18 @@ def _sync_deps_if_needed(
             last_modified=pkg.mtime,
         )
         all_ids.extend(ids)
+        if ids or entity_ids_by_package.get(pkg.name):
+            changed = True
     for name in tracked_deps - current_names:
         logger.info("removing stale dependency: %s", name)
+        if entity_ids_by_package.get(name):
+            changed = True
         delete_entities_by_package(conn, name)
         delete_dependency(conn, name)
     delete_dangling_branch_entities(conn)
 
     logger.info("dependency sync complete — %d packages synced", len(packages))
-    return all_ids
+    return all_ids, changed
 
 
 def search_entities(

@@ -360,3 +360,168 @@ def test_cli_dependency_sync_is_repeatable(tmp_path, monkeypatch):
     assert first.exit_code == second.exit_code == 0
     assert first.output == second.output
     assert PARCEL in first.output
+
+
+CARRIER_V1 = (
+    "class Carrier:\n"
+    "    def quote(self):\n"
+    "        return 1\n\n"
+    "    def track(self):\n"
+    "        return 1\n"
+)
+CARRIER_V2 = (
+    "class BaseCarrier:\n"
+    "    def cancel(self):\n"
+    "        return True\n\n\n"
+    "class Carrier(BaseCarrier):\n"
+    "    def quote(self):\n"
+    "        return 2\n\n"
+    "    def label(self):\n"
+    "        return 2\n"
+)
+COURIER_V3 = "class Courier:\n    def quote(self):\n        return 3\n"
+APP_CARRIER = (
+    "from acme_shipping.rates import Carrier\n\n\n"
+    "class AcmeCarrier(Carrier):\n"
+    "    def ship(self):\n"
+    "        return self.quote()\n"
+)
+
+
+def _make_carrier_project(tmp_path, monkeypatch):
+    project, venv, site_packages = _make_project(tmp_path)
+    _install_package(
+        site_packages, "acme-shipping", "acme_shipping", {"rates": CARRIER_V1}
+    )
+    (project / "app.py").write_text(APP_CARRIER)
+    _sync_with_dependencies(tmp_path, monkeypatch, project, venv).close()
+    return project, venv, site_packages
+
+
+def _replace_shipping(site_packages, version, rates_source):
+    for dist_info in site_packages.glob("acme-shipping-*.dist-info"):
+        shutil.rmtree(dist_info)
+    dist_info = site_packages / f"acme-shipping-{version}.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: acme-shipping\nVersion: {version}\n"
+    )
+    (dist_info / "top_level.txt").write_text("acme_shipping\n")
+    (site_packages / "acme_shipping" / "rates.py").write_text(rates_source)
+
+
+def _inherited_members(conn, class_path="app.AcmeCarrier"):
+    rows = conn.execute(
+        "SELECT e.name FROM entities e "
+        "JOIN branch_entities be ON be.entity_id = e.id "
+        "WHERE be.branch_name = 'main' "
+        "AND json_extract(e.metadata_json, '$.inherited') = 1 "
+        "AND e.full_path LIKE ?",
+        (f"{class_path}.%",),
+    )
+    return {row["name"] for row in rows}
+
+
+def _class_bases(conn, class_path="app.AcmeCarrier"):
+    rows = conn.execute(
+        "SELECT cb.base_full_path, cb.is_resolved, "
+        "cb.base_entity_id IS NOT NULL "
+        "AND cb.base_entity_id NOT IN (SELECT id FROM entities) AS dangling "
+        "FROM class_bases cb JOIN entities c ON c.id = cb.class_entity_id "
+        "WHERE c.full_path = ?",
+        (class_path,),
+    )
+    return [
+        (row["base_full_path"], bool(row["is_resolved"]), bool(row["dangling"]))
+        for row in rows
+    ]
+
+
+def test_dependency_upgrade_without_project_change_refreshes_inherited_members(
+    tmp_path, monkeypatch
+):
+    _project, _venv, site_packages = _make_carrier_project(tmp_path, monkeypatch)
+    conn = open_database(str(tmp_path / "deputy.db"))
+    assert _inherited_members(conn) == {"quote", "track"}
+    conn.close()
+
+    _replace_shipping(site_packages, "2.0", CARRIER_V2)
+    conn = _resync(tmp_path)
+
+    assert _inherited_members(conn) == {"cancel", "label", "quote"}
+    assert _class_bases(conn) == [("acme_shipping.rates.Carrier", True, False)]
+
+
+def test_dependency_upgrade_removing_base_class_leaves_it_unresolved(
+    tmp_path, monkeypatch
+):
+    _project, _venv, site_packages = _make_carrier_project(tmp_path, monkeypatch)
+
+    _replace_shipping(site_packages, "3.0", COURIER_V3)
+    conn = _resync(tmp_path)
+
+    assert _inherited_members(conn) == set()
+    assert [(resolved, dangling) for _, resolved, dangling in _class_bases(conn)] == [
+        (False, False)
+    ]
+
+
+def test_dependency_removal_without_project_change_clears_inherited_members(
+    tmp_path, monkeypatch
+):
+    _project, _venv, site_packages = _make_carrier_project(tmp_path, monkeypatch)
+
+    shutil.rmtree(site_packages / "acme_shipping")
+    for dist_info in site_packages.glob("acme-shipping-*.dist-info"):
+        shutil.rmtree(dist_info)
+    conn = _resync(tmp_path)
+
+    assert _inherited_members(conn) == set()
+    assert [(resolved, dangling) for _, resolved, dangling in _class_bases(conn)] == [
+        (False, False)
+    ]
+
+
+def test_unchanged_dependencies_do_not_reparse_the_project(tmp_path, monkeypatch):
+    import deputy.tools.core as core
+
+    _project, _venv, site_packages = _make_carrier_project(tmp_path, monkeypatch)
+    empty = site_packages / "acme-empty-1.0.dist-info"
+    empty.mkdir()
+    (empty / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: acme-empty\nVersion: 1.0\n"
+    )
+    (empty / "top_level.txt").write_text("acme_empty\n")
+    _resync(tmp_path).close()
+
+    parsed = []
+    original = core._process_files
+
+    def recording(*args, **kwargs):
+        parsed.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(core, "_process_files", recording)
+    conn = _resync(tmp_path)
+
+    assert parsed == []
+    assert _inherited_members(conn) == {"quote", "track"}
+
+
+def test_cli_lists_new_inherited_members_after_dependency_upgrade(
+    tmp_path, monkeypatch
+):
+    project, site_packages = _init_cli_project(tmp_path, monkeypatch)
+    _install_package(
+        site_packages, "acme-shipping", "acme_shipping", {"rates": CARRIER_V1}
+    )
+    (project / "app.py").write_text(APP_CARRIER)
+    assert _cli("sync", "--sync-deps").exit_code == 0
+    assert _cli_finds("app.AcmeCarrier.track")
+
+    _replace_shipping(site_packages, "2.0", CARRIER_V2)
+    assert _cli("sync", "--sync-deps").exit_code == 0
+
+    assert _cli_finds("app.AcmeCarrier.label")
+    assert _cli_finds("app.AcmeCarrier.cancel")
+    assert not _cli_finds("app.AcmeCarrier.track")
