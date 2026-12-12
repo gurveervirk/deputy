@@ -939,8 +939,8 @@ def clean_stale_inheritance_rows(
            WHERE class_entity_id NOT IN (
                SELECT id FROM entities WHERE type = 'CLASS'
            )
-           OR pinned_entity_id NOT IN (
-               SELECT id FROM entities WHERE type = 'CLASS'
+           OR pinned_entity_id IN (
+               SELECT id FROM entities WHERE type != 'CLASS'
            )"""
     )
     if branch_name is not None:

@@ -905,5 +905,27 @@ class TestInheritancePins:
         assert get_inheritance_pin(db, "class1", "Base", "main") is None
         assert get_direct_bases(db, "class1") == []
 
+    def test_keeps_pin_whose_target_is_missing(self, db):
+        self._add_target(db, "class1")
+        self._add_target(db, "base")
+        upsert_branch_entities(db, "main", ["class1"])
+        upsert_inheritance_pin(db, "class1", "Base", "base", "main")
+        db.execute("DELETE FROM entities WHERE id = 'base'")
+
+        clean_stale_inheritance_rows(db, "main")
+
+        assert get_inheritance_pin(db, "class1", "Base", "main") is not None
+
+    def test_cleans_pin_whose_target_is_not_a_class(self, db):
+        self._add_target(db, "class1")
+        self._add_target(db, "base")
+        upsert_branch_entities(db, "main", ["class1"])
+        upsert_inheritance_pin(db, "class1", "Base", "base", "main")
+        db.execute("UPDATE entities SET type = 'FUNCTION' WHERE id = 'base'")
+
+        clean_stale_inheritance_rows(db, "main")
+
+        assert get_inheritance_pin(db, "class1", "Base", "main") is None
+
     def test_list_pins_empty_branch(self, db):
         assert list_inheritance_pins(db, "nonexistent") == []
