@@ -29,6 +29,18 @@ def refresh_planner_statistics(conn: sqlite3.Connection) -> None:
         conn.execute("ANALYZE")
 
 
+def add_missing_planner_statistics(conn: sqlite3.Connection) -> None:
+    """Analyze the database if it has no planner statistics and is not busy."""
+    if _has_full_path_statistics(conn):
+        return
+    try:
+        refresh_planner_statistics(conn)
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+            raise
+        logger.info("planner statistics not added: database is busy")
+
+
 def _has_full_path_statistics(conn: sqlite3.Connection) -> bool:
     if not conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'"

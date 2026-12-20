@@ -1,4 +1,5 @@
 from .main import (
+    add_missing_planner_statistics,
     clean_orphan_entities,
     clean_stale_inheritance_rows,
     content_hash_exists,
@@ -47,6 +48,7 @@ from .symbol_cache import SqliteSymbolCache
 
 __all__ = [
     "SqliteSymbolCache",
+    "add_missing_planner_statistics",
     "clean_orphan_entities",
     "clean_stale_inheritance_rows",
     "content_hash_exists",

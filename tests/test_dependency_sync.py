@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from deputy import app
 from deputy.database.sqlite import (
+    add_missing_planner_statistics,
     init_schema,
     open_database,
     refresh_planner_statistics,
@@ -659,4 +660,46 @@ def test_refresh_planner_statistics_skips_analyze_when_optimize_suffices(
     refresh_planner_statistics(conn)
 
     assert "ANALYZE" not in conn.statements
+    assert _has_statistics(conn)
+
+
+def _hold_write_lock(db_path):
+    holder = sqlite3.connect(db_path, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+    return holder
+
+
+def test_sync_without_changes_does_not_wait_for_another_writer(tmp_path, monkeypatch):
+    import deputy.database.sqlite.main as sqlite_main
+
+    _make_carrier_project(tmp_path, monkeypatch)
+
+    def refresh_not_expected(conn):
+        raise AssertionError("statistics already present; no refresh expected")
+
+    monkeypatch.setattr(sqlite_main, "refresh_planner_statistics", refresh_not_expected)
+    holder = _hold_write_lock(str(tmp_path / "deputy.db"))
+    try:
+        run_sync(force=False, sync_deps=False)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+
+def test_add_missing_planner_statistics_skips_when_database_is_busy(
+    tmp_path, monkeypatch
+):
+    _make_carrier_project(tmp_path, monkeypatch)
+    db_path = str(tmp_path / "deputy.db")
+    _connect_without_statistics(tmp_path, sqlite3.Connection).close()
+    holder = _hold_write_lock(db_path)
+    try:
+        conn = sqlite3.connect(db_path, timeout=0.1)
+        add_missing_planner_statistics(conn)
+        assert not _has_statistics(conn)
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+    add_missing_planner_statistics(conn)
     assert _has_statistics(conn)
