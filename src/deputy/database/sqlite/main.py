@@ -33,6 +33,8 @@ def add_missing_planner_statistics(conn: sqlite3.Connection) -> None:
     """Analyze the database if it has no planner statistics and can be written."""
     if _has_full_path_statistics(conn):
         return
+    busy_timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute("PRAGMA busy_timeout = 0")
     try:
         refresh_planner_statistics(conn)
     except sqlite3.OperationalError as error:
@@ -42,6 +44,8 @@ def add_missing_planner_statistics(conn: sqlite3.Connection) -> None:
         ):
             raise
         logger.info("planner statistics not added: %s", error)
+    finally:
+        conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout)}")
 
 
 def _has_full_path_statistics(conn: sqlite3.Connection) -> bool:

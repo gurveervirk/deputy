@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import sqlite3
+import time
 
 import pytest
 from typer.testing import CliRunner
@@ -651,6 +652,10 @@ def test_refresh_planner_statistics_analyzes_when_optimize_adds_none(
     assert _uses_full_path_index(_branch_path_lookup_plan(conn))
 
 
+@pytest.mark.skipif(
+    sqlite3.sqlite_version_info < (3, 46, 0),
+    reason="PRAGMA optimize analyzes tables without statistics from SQLite 3.46",
+)
 def test_refresh_planner_statistics_skips_analyze_when_optimize_suffices(
     tmp_path, monkeypatch
 ):
@@ -693,9 +698,12 @@ def test_add_missing_planner_statistics_skips_when_database_is_busy(
     _connect_without_statistics(tmp_path, sqlite3.Connection).close()
     holder = _hold_write_lock(db_path)
     try:
-        conn = sqlite3.connect(db_path, timeout=0.1)
+        conn = sqlite3.connect(db_path, timeout=5)
+        started = time.monotonic()
         add_missing_planner_statistics(conn)
+        assert time.monotonic() - started < 1
         assert not _has_statistics(conn)
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
     finally:
         holder.execute("ROLLBACK")
         holder.close()
