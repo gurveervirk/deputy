@@ -673,17 +673,16 @@ def test_sync_without_changes_does_not_wait_for_another_writer(tmp_path, monkeyp
     import deputy.database.sqlite.main as sqlite_main
 
     _make_carrier_project(tmp_path, monkeypatch)
-
-    def refresh_not_expected(conn):
-        raise AssertionError("statistics already present; no refresh expected")
-
-    monkeypatch.setattr(sqlite_main, "refresh_planner_statistics", refresh_not_expected)
+    refreshes = []
+    monkeypatch.setattr(sqlite_main, "refresh_planner_statistics", refreshes.append)
     holder = _hold_write_lock(str(tmp_path / "deputy.db"))
     try:
         run_sync(force=False, sync_deps=False)
     finally:
         holder.execute("ROLLBACK")
         holder.close()
+
+    assert refreshes == []
 
 
 def test_add_missing_planner_statistics_skips_when_database_is_busy(
@@ -703,3 +702,39 @@ def test_add_missing_planner_statistics_skips_when_database_is_busy(
 
     add_missing_planner_statistics(conn)
     assert _has_statistics(conn)
+
+
+def test_sync_without_changes_on_read_only_database_without_statistics(
+    tmp_path, monkeypatch
+):
+    _make_carrier_project(tmp_path, monkeypatch)
+    db_path = tmp_path / "deputy.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("DROP TABLE IF EXISTS sqlite_stat1")
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    db_path.chmod(0o444)
+    try:
+        run_sync(force=False, sync_deps=False)
+    finally:
+        db_path.chmod(0o644)
+
+
+def test_add_missing_planner_statistics_raises_other_database_errors(
+    tmp_path, monkeypatch
+):
+    import deputy.database.sqlite.main as sqlite_main
+
+    _make_carrier_project(tmp_path, monkeypatch)
+    conn = _connect_without_statistics(tmp_path, sqlite3.Connection)
+    error = sqlite3.OperationalError("database disk image is malformed")
+    error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+
+    def refresh(conn):
+        raise error
+
+    monkeypatch.setattr(sqlite_main, "refresh_planner_statistics", refresh)
+
+    with pytest.raises(sqlite3.OperationalError):
+        add_missing_planner_statistics(conn)
