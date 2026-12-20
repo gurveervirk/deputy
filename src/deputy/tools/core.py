@@ -29,6 +29,7 @@ from deputy.database.sqlite import (
     init_schema,
     list_dependencies,
     open_database,
+    refresh_planner_statistics,
     set_metadata,
     update_mtime,
     upsert_branch_entities,
@@ -136,6 +137,7 @@ def run_sync(
         and not root_order_changed
         and not deps_changed
     ):
+        refresh_planner_statistics(conn)
         conn.commit()
         conn.close()
         logger.info("sync complete — no project changes")
@@ -145,6 +147,7 @@ def run_sync(
         for fmeta in files:
             if fmeta.logical_path in mtime_only:
                 update_mtime(conn, branch, fmeta.logical_path, fmeta.mtime)
+        refresh_planner_statistics(conn)
         conn.commit()
         conn.close()
         logger.info("sync complete — mtime-only update for %d files", len(mtime_only))
@@ -160,6 +163,7 @@ def run_sync(
 
     upsert_branch_entities(conn, branch, [r["id"] for r in records])
     upsert_branch_entities(conn, branch, dep_ids)
+    refresh_planner_statistics(conn)
     python_mro_results = resolve_all_inherits(conn, records, branch=branch)
 
     for record in records:

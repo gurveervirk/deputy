@@ -22,6 +22,26 @@ def open_database(db_path: str) -> sqlite3.Connection:
     return conn
 
 
+def refresh_planner_statistics(conn: sqlite3.Connection) -> None:
+    """Analyze tables whose query planner statistics are missing or stale."""
+    conn.execute("PRAGMA optimize=0x10002")
+    if not _has_full_path_statistics(conn):
+        conn.execute("ANALYZE")
+
+
+def _has_full_path_statistics(conn: sqlite3.Connection) -> bool:
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'"
+    ).fetchone():
+        return False
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_stat1 WHERE idx = 'idx_entities_full_path'"
+        ).fetchone()
+        is not None
+    )
+
+
 def _regexp(pattern: str, value: str) -> bool:
     return re.search(pattern, value) is not None
 

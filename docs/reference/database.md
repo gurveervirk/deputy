@@ -6,7 +6,7 @@ title: Database Schema
 
 Default location: `.deputy.db` in the project root. A custom path can be set via `.deputyconfig`.
 
-SQLite database in WAL mode with a custom `REGEXP` function registered for search queries.
+SQLite database in WAL mode with a custom `REGEXP` function registered for search queries. `deputy sync` keeps SQLite's query planner statistics (`sqlite_stat1`) current with `PRAGMA optimize`.
 
 ## Tables
 

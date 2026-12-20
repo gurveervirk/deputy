@@ -1,11 +1,18 @@
 import json
 import os
 import shutil
+import sqlite3
 
+import pytest
 from typer.testing import CliRunner
 
 from deputy import app
-from deputy.database.sqlite import init_schema, open_database, set_metadata
+from deputy.database.sqlite import (
+    init_schema,
+    open_database,
+    refresh_planner_statistics,
+    set_metadata,
+)
 from deputy.tools.core import run_sync
 
 
@@ -525,3 +532,131 @@ def test_cli_lists_new_inherited_members_after_dependency_upgrade(
     assert _cli_finds("app.AcmeCarrier.label")
     assert _cli_finds("app.AcmeCarrier.cancel")
     assert not _cli_finds("app.AcmeCarrier.track")
+
+
+BRANCH_PATH_LOOKUP = (
+    "SELECT e.* FROM entities e "
+    "JOIN branch_entities be ON e.id = be.entity_id "
+    "WHERE be.branch_name = ? AND e.full_path = ?"
+)
+
+
+def _branch_path_lookup_plan(conn):
+    return [
+        row[3]
+        for row in conn.execute(
+            f"EXPLAIN QUERY PLAN {BRANCH_PATH_LOOKUP}", ("main", "app.AcmeCarrier")
+        )
+    ]
+
+
+def _has_statistics(conn):
+    return conn.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name = 'sqlite_stat1'"
+    ).fetchone()[0] == 1 and bool(
+        conn.execute(
+            "SELECT 1 FROM sqlite_stat1 WHERE idx = 'idx_entities_full_path'"
+        ).fetchone()
+    )
+
+
+def _uses_full_path_index(plan):
+    return "idx_entities_full_path" in plan[0]
+
+
+def test_branch_path_lookup_uses_full_path_index_during_resolution(
+    tmp_path, monkeypatch
+):
+    import deputy.tools.core as core
+
+    plans = []
+    original = core.resolve_all_inherits
+
+    def recording(conn, *args, **kwargs):
+        plans.append(_branch_path_lookup_plan(conn))
+        return original(conn, *args, **kwargs)
+
+    monkeypatch.setattr(core, "resolve_all_inherits", recording)
+    _make_carrier_project(tmp_path, monkeypatch)
+
+    assert len(plans) == 1
+    assert _uses_full_path_index(plans[0]), plans[0]
+
+
+def test_synced_database_has_planner_statistics(tmp_path, monkeypatch):
+    _make_carrier_project(tmp_path, monkeypatch)
+    conn = open_database(str(tmp_path / "deputy.db"))
+
+    assert _has_statistics(conn)
+    assert _uses_full_path_index(_branch_path_lookup_plan(conn))
+
+
+@pytest.mark.parametrize("touch_source", [False, True])
+def test_sync_without_changes_adds_missing_planner_statistics(
+    tmp_path, monkeypatch, touch_source
+):
+    project, _venv, _site_packages = _make_carrier_project(tmp_path, monkeypatch)
+    conn = open_database(str(tmp_path / "deputy.db"))
+    conn.execute("DROP TABLE IF EXISTS sqlite_stat1")
+    conn.commit()
+    conn.close()
+    if touch_source:
+        source = project / "app.py"
+        stat = source.stat()
+        os.utime(source, (stat.st_atime, stat.st_mtime + 100))
+
+    conn = _resync(tmp_path)
+
+    assert _has_statistics(conn)
+    assert _uses_full_path_index(_branch_path_lookup_plan(conn))
+
+
+class _RecordingConnection(sqlite3.Connection):
+    skip_optimize = False
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.statements = []
+
+    def execute(self, sql, *args):
+        self.statements.append(sql)
+        if self.skip_optimize and sql.startswith("PRAGMA optimize"):
+            return self.cursor()
+        return super().execute(sql, *args)
+
+
+class _NoOptimizeConnection(_RecordingConnection):
+    skip_optimize = True
+
+
+def _connect_without_statistics(tmp_path, factory):
+    db_path = str(tmp_path / "deputy.db")
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DROP TABLE IF EXISTS sqlite_stat1")
+    conn.close()
+    return sqlite3.connect(db_path, factory=factory)
+
+
+def test_refresh_planner_statistics_analyzes_when_optimize_adds_none(
+    tmp_path, monkeypatch
+):
+    _make_carrier_project(tmp_path, monkeypatch)
+    conn = _connect_without_statistics(tmp_path, _NoOptimizeConnection)
+
+    refresh_planner_statistics(conn)
+
+    assert "ANALYZE" in conn.statements
+    assert _has_statistics(conn)
+    assert _uses_full_path_index(_branch_path_lookup_plan(conn))
+
+
+def test_refresh_planner_statistics_skips_analyze_when_optimize_suffices(
+    tmp_path, monkeypatch
+):
+    _make_carrier_project(tmp_path, monkeypatch)
+    conn = _connect_without_statistics(tmp_path, _RecordingConnection)
+
+    refresh_planner_statistics(conn)
+
+    assert "ANALYZE" not in conn.statements
+    assert _has_statistics(conn)
