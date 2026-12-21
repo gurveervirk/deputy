@@ -138,8 +138,8 @@ def run_sync(
         and not root_order_changed
         and not deps_changed
     ):
-        add_missing_planner_statistics(conn)
         conn.commit()
+        add_missing_planner_statistics(conn)
         conn.close()
         logger.info("sync complete — no project changes")
         return
@@ -148,8 +148,8 @@ def run_sync(
         for fmeta in files:
             if fmeta.logical_path in mtime_only:
                 update_mtime(conn, branch, fmeta.logical_path, fmeta.mtime)
-        add_missing_planner_statistics(conn)
         conn.commit()
+        add_missing_planner_statistics(conn)
         conn.close()
         logger.info("sync complete — mtime-only update for %d files", len(mtime_only))
         return

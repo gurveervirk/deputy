@@ -10,6 +10,8 @@ from typer.testing import CliRunner
 from deputy import app
 from deputy.database.sqlite import (
     add_missing_planner_statistics,
+    get_branch_files,
+    get_dependency,
     init_schema,
     open_database,
     refresh_planner_statistics,
@@ -756,3 +758,56 @@ def test_add_missing_planner_statistics_skips_when_disk_is_full(tmp_path, monkey
     add_missing_planner_statistics(conn)
 
     assert not _has_statistics(conn)
+
+
+def _drop_statistics_and_compact(db_path):
+    conn = open_database(db_path)
+    conn.execute("DROP TABLE IF EXISTS sqlite_stat1")
+    conn.commit()
+    conn.execute("VACUUM")
+    conn.close()
+
+
+def _sync_on_a_full_disk(monkeypatch, db_path):
+    def open_full_database():
+        conn = open_database(db_path)
+        pages = conn.execute("PRAGMA page_count").fetchone()[0]
+        conn.execute(f"PRAGMA max_page_count = {pages}")
+        return conn
+
+    monkeypatch.setattr("deputy.tools.core._open_database", open_full_database)
+    run_sync(force=False, sync_deps=True)
+    return open_database(db_path)
+
+
+def test_mtime_only_sync_keeps_its_writes_when_statistics_hit_a_full_disk(
+    tmp_path, monkeypatch
+):
+    project, _venv, _site_packages = _make_carrier_project(tmp_path, monkeypatch)
+    db_path = str(tmp_path / "deputy.db")
+    _drop_statistics_and_compact(db_path)
+    source = project / "app.py"
+    stat = source.stat()
+    os.utime(source, (stat.st_atime, stat.st_mtime + 100))
+
+    conn = _sync_on_a_full_disk(monkeypatch, db_path)
+
+    assert not _has_statistics(conn)
+    assert get_branch_files(conn, "main")["app.py"][1] == source.stat().st_mtime
+
+
+def test_sync_without_changes_keeps_its_writes_when_statistics_hit_a_full_disk(
+    tmp_path, monkeypatch
+):
+    _project, _venv, site_packages = _make_carrier_project(tmp_path, monkeypatch)
+    _install_package(site_packages, "acme-native", "acme_native", {})
+    shutil.rmtree(site_packages / "acme_native")
+    db_path = str(tmp_path / "deputy.db")
+    _resync(tmp_path).close()
+    _drop_statistics_and_compact(db_path)
+    shutil.rmtree(site_packages / "acme-native-1.0.dist-info")
+
+    conn = _sync_on_a_full_disk(monkeypatch, db_path)
+
+    assert not _has_statistics(conn)
+    assert get_dependency(conn, "acme-native") is None
