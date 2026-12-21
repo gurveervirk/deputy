@@ -729,20 +729,30 @@ def test_sync_without_changes_on_read_only_database_without_statistics(
         db_path.chmod(0o644)
 
 
-def test_add_missing_planner_statistics_raises_other_database_errors(
+def test_add_missing_planner_statistics_raises_on_a_damaged_database(
     tmp_path, monkeypatch
 ):
     import deputy.database.sqlite.main as sqlite_main
 
     _make_carrier_project(tmp_path, monkeypatch)
     conn = _connect_without_statistics(tmp_path, sqlite3.Connection)
-    error = sqlite3.OperationalError("database disk image is malformed")
-    error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
 
     def refresh(conn):
-        raise error
+        raise sqlite3.DatabaseError("database disk image is malformed")
 
     monkeypatch.setattr(sqlite_main, "refresh_planner_statistics", refresh)
 
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(sqlite3.DatabaseError):
         add_missing_planner_statistics(conn)
+
+
+def test_add_missing_planner_statistics_skips_when_disk_is_full(tmp_path, monkeypatch):
+    _make_carrier_project(tmp_path, monkeypatch)
+    conn = _connect_without_statistics(tmp_path, sqlite3.Connection)
+    conn.execute("VACUUM")
+    pages = conn.execute("PRAGMA page_count").fetchone()[0]
+    conn.execute(f"PRAGMA max_page_count = {pages}")
+
+    add_missing_planner_statistics(conn)
+
+    assert not _has_statistics(conn)
