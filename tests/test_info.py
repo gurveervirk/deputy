@@ -540,6 +540,8 @@ class TestGetEntityInfo:
                 '"""發票"""',
             ),
             (b'# acme\ndef total():\n    """caf\xe9"""\n', '"""caf\ufffd"""'),
+            (b'# coding: hex\ndef total():\n    """caf\xe9"""\n', '"""caf\ufffd"""'),
+            (b'# coding: idna\ndef total():\n    """caf\xe9"""\n', '"""caf\ufffd"""'),
         ],
     )
     def test_extract_reads_files_that_are_not_utf8(

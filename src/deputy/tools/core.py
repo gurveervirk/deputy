@@ -406,11 +406,27 @@ def _read_source_lines(file_path: str) -> list[str]:
             declared, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
         except SyntaxError:
             declared = "utf-8"
-        if _ASCII_PROBE.decode(declared, errors="replace") == _ASCII_PROBE.decode():
+        if _is_ascii_compatible(declared):
             encoding = declared
-    text = io.TextIOWrapper(io.BytesIO(data), encoding=encoding, errors="replace")
-    content = text.read().encode("utf-8", errors="replace").decode("utf-8")
+    try:
+        text = _read_text(data, encoding)
+    except UnicodeError:
+        text = _read_text(data, "utf-8")
+    content = text.encode("utf-8", errors="replace").decode("utf-8")
     return io.StringIO(content).readlines()
+
+
+def _read_text(data: bytes, encoding: str) -> str:
+    return io.TextIOWrapper(
+        io.BytesIO(data), encoding=encoding, errors="replace"
+    ).read()
+
+
+def _is_ascii_compatible(encoding: str) -> bool:
+    try:
+        return _ASCII_PROBE.decode(encoding) == _ASCII_PROBE.decode()
+    except (LookupError, UnicodeError):
+        return False
 
 
 def _extract_source_text(entity: dict, conn, base_path: str) -> dict[str, str]:
