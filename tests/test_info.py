@@ -532,6 +532,61 @@ class TestGetEntityInfo:
         finally:
             os.unlink(tmp_path)
 
+    @pytest.mark.parametrize(
+        ("content", "docstring"),
+        [
+            (
+                '# -*- coding: big5 -*-\ndef total():\n    """發票"""\n'.encode("big5"),
+                '"""發票"""',
+            ),
+            (b'# acme\ndef total():\n    """caf\xe9"""\n', '"""caf\ufffd"""'),
+        ],
+    )
+    def test_extract_reads_files_that_are_not_utf8(
+        self, info_db, tmp_path, content, docstring
+    ):
+        (tmp_path / "mod.py").write_bytes(content)
+        set_metadata(info_db, "base_path", str(tmp_path))
+        upsert_entity(
+            info_db,
+            id="mod1",
+            language="python",
+            full_path="mod",
+            name="mod",
+            type="PYTHON_MODULE",
+            metadata_json='{"fqn":"mod","path":"mod.py"}',
+        )
+        func_meta = json.dumps(
+            {
+                "fqn": "mod.total",
+                "lineno": 2,
+                "end_lineno": 3,
+                "source_id": "mod1",
+                "docstring_lineno": 3,
+                "docstring_end_lineno": 3,
+            }
+        )
+        upsert_entity(
+            info_db,
+            id="func1",
+            language="python",
+            full_path="mod.total",
+            name="total",
+            type="FUNCTION",
+            metadata_json=func_meta,
+        )
+        upsert_branch_entities(info_db, "main", ["mod1", "func1"])
+        info_db.commit()
+
+        with (
+            patch("deputy.tools.core._open_database", return_value=info_db),
+            patch("deputy.tools.core.get_current_branch", return_value=MOCK_BRANCH),
+            patch("deputy.tools.core.read_config", return_value=MOCK_CONFIG),
+        ):
+            result = get_entity_info("mod.total", extract=True)
+        assert result is not None
+        assert result["_extracted"]["docstring"] == docstring
+
     def test_extract_no_file_graceful(self, info_db):
         upsert_entity(
             info_db,

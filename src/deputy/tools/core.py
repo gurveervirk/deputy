@@ -1,5 +1,7 @@
+import io
 import json
 import os
+import tokenize
 
 from deproc.utils.python_env import (
     detect_venv,
@@ -57,6 +59,8 @@ from deputy.utils.config_file import read_config, write_config
 from deputy.utils.git import get_current_branch
 from deputy.utils.storage import get_source_files
 from deputy.venv import process_dependency
+
+_ASCII_PROBE = b"# coding=:-_.\n azAZ09"
 
 logger = get_logger("tools.core")
 console = Console()
@@ -390,15 +394,33 @@ def _get_source_file_path(entity: dict, conn, base_path: str) -> str | None:
     return full if os.path.isfile(full) else None
 
 
+def _read_source_lines(file_path: str) -> list[str]:
+    """Return the file's lines, decoded the way deproc decodes Python source."""
+    with open(file_path, "rb") as f:
+        data = f.read()
+    encoding = "utf-8"
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            declared, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+        except SyntaxError:
+            declared = "utf-8"
+        if _ASCII_PROBE.decode(declared, errors="replace") == _ASCII_PROBE.decode():
+            encoding = declared
+    text = io.TextIOWrapper(io.BytesIO(data), encoding=encoding, errors="replace")
+    content = text.read().encode("utf-8", errors="replace").decode("utf-8")
+    return io.StringIO(content).readlines()
+
+
 def _extract_source_text(entity: dict, conn, base_path: str) -> dict[str, str]:
     meta = json.loads(entity["metadata_json"])
     file_path = _get_source_file_path(entity, conn, base_path)
     if not file_path:
         return {}
     try:
-        with open(file_path) as f:
-            lines = f.readlines()
-    except (OSError, FileNotFoundError):
+        lines = _read_source_lines(file_path)
+    except OSError:
         return {}
     result = {}
     for key in ("signature", "arguments", "return_type", "docstring"):
