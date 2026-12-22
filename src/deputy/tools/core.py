@@ -141,7 +141,7 @@ def run_sync(
         logger.info("sync complete — no project changes")
         return
 
-    if not changed and not root_order_changed and not deps_changed:
+    if not changed and not deleted and not root_order_changed and not deps_changed:
         for fmeta in files:
             if fmeta.logical_path in mtime_only:
                 update_mtime(conn, branch, fmeta.logical_path, fmeta.mtime)
