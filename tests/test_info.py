@@ -542,6 +542,15 @@ class TestGetEntityInfo:
             (b'# acme\ndef total():\n    """caf\xe9"""\n', '"""caf\ufffd"""'),
             (b'# coding: hex\ndef total():\n    """caf\xe9"""\n', '"""caf\ufffd"""'),
             (b'# coding: idna\ndef total():\n    """caf\xe9"""\n', '"""caf\ufffd"""'),
+            (
+                b'# -*- coding: latin-1 -*- (c) Jos\xe9\ndef total():\n    """caf\xe9"""\n',
+                '"""caf\xe9"""',
+            ),
+            (
+                b'# coding: unicode_escape\ndef total():\n    """\\n\xe9"""\n',
+                '"""\\n\ufffd"""',
+            ),
+            (b'# coding: cp1252\rdef total():\r    """caf\xe9"""\r', '"""caf\xe9"""'),
         ],
     )
     def test_extract_reads_files_that_are_not_utf8(
