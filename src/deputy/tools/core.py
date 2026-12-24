@@ -1,5 +1,10 @@
+import codecs
+import io
 import json
 import os
+import re
+import tokenize
+import warnings
 
 from deproc.utils.python_env import (
     detect_venv,
@@ -57,6 +62,8 @@ from deputy.utils.config_file import read_config, write_config
 from deputy.utils.git import get_current_branch
 from deputy.utils.storage import get_source_files
 from deputy.venv import process_dependency
+
+_ASCII_PROBE = bytes(range(128)) + b"\\n\\u0041+-~{}"
 
 logger = get_logger("tools.core")
 console = Console()
@@ -390,15 +397,63 @@ def _get_source_file_path(entity: dict, conn, base_path: str) -> str | None:
     return full if os.path.isfile(full) else None
 
 
+def _read_source_lines(file_path: str) -> list[str]:
+    """Return the file's lines, decoded the way deproc decodes Python source."""
+    with open(file_path, "rb") as f:
+        data = f.read()
+    encoding = "utf-8"
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            declared = _declared_encoding(data)
+        except SyntaxError:
+            declared = "utf-8"
+        if _is_ascii_compatible(declared):
+            encoding = declared
+    try:
+        text = _read_text(data, encoding)
+    except UnicodeError:
+        text = _read_text(data, "utf-8")
+    content = text.encode("utf-8", errors="replace").decode("utf-8")
+    return io.StringIO(content).readlines()
+
+
+def _read_text(data: bytes, encoding: str) -> str:
+    return io.TextIOWrapper(
+        io.BytesIO(data), encoding=encoding, errors="replace"
+    ).read()
+
+
+def _declared_encoding(data: bytes) -> str:
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+    except SyntaxError:
+        if data.startswith(codecs.BOM_UTF8):
+            raise
+        head = b"".join(data.splitlines(keepends=True)[:2])
+        masked = re.sub(rb"[\x80-\xff]", b"?", head)
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(masked).readline)
+    return encoding
+
+
+def _is_ascii_compatible(encoding: str) -> bool:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return _ASCII_PROBE.decode(encoding) == _ASCII_PROBE.decode("ascii")
+    except (LookupError, UnicodeError):
+        return False
+
+
 def _extract_source_text(entity: dict, conn, base_path: str) -> dict[str, str]:
     meta = json.loads(entity["metadata_json"])
     file_path = _get_source_file_path(entity, conn, base_path)
     if not file_path:
         return {}
     try:
-        with open(file_path) as f:
-            lines = f.readlines()
-    except (OSError, FileNotFoundError):
+        lines = _read_source_lines(file_path)
+    except OSError:
         return {}
     result = {}
     for key in ("signature", "arguments", "return_type", "docstring"):
