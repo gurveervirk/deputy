@@ -1,6 +1,8 @@
+import io
 import json
 import os
 
+from deproc.plugins.python.parser import decode_source
 from deproc.utils.python_env import (
     detect_venv,
     find_site_packages,
@@ -390,15 +392,25 @@ def _get_source_file_path(entity: dict, conn, base_path: str) -> str | None:
     return full if os.path.isfile(full) else None
 
 
+def _read_source_lines(file_path: str) -> list[str]:
+    """Return the file's lines, decoding Python source the way deproc does."""
+    with open(file_path, "rb") as f:
+        data = f.read()
+    if file_path.endswith((".py", ".pyi")):
+        text, _ = decode_source(data)
+    else:
+        text = data.decode("utf-8", errors="replace")
+    return io.StringIO(text, newline=None).readlines()
+
+
 def _extract_source_text(entity: dict, conn, base_path: str) -> dict[str, str]:
     meta = json.loads(entity["metadata_json"])
     file_path = _get_source_file_path(entity, conn, base_path)
     if not file_path:
         return {}
     try:
-        with open(file_path) as f:
-            lines = f.readlines()
-    except (OSError, FileNotFoundError):
+        lines = _read_source_lines(file_path)
+    except OSError:
         return {}
     result = {}
     for key in ("signature", "arguments", "return_type", "docstring"):
