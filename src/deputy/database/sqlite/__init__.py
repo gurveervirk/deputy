@@ -1,4 +1,5 @@
 from .main import (
+    add_missing_planner_statistics,
     clean_orphan_entities,
     clean_stale_inheritance_rows,
     content_hash_exists,
@@ -32,6 +33,7 @@ from .main import (
     list_dependencies,
     list_inheritance_pins,
     open_database,
+    refresh_planner_statistics,
     search_entities,
     set_metadata,
     update_mtime,
@@ -46,6 +48,7 @@ from .symbol_cache import SqliteSymbolCache
 
 __all__ = [
     "SqliteSymbolCache",
+    "add_missing_planner_statistics",
     "clean_orphan_entities",
     "clean_stale_inheritance_rows",
     "content_hash_exists",
@@ -79,6 +82,7 @@ __all__ = [
     "list_dependencies",
     "list_inheritance_pins",
     "open_database",
+    "refresh_planner_statistics",
     "search_entities",
     "set_metadata",
     "update_mtime",

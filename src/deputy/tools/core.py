@@ -13,6 +13,7 @@ from rich.console import Console
 from deputy._version import __version__
 from deputy.core import analysis_scope_from_config, create_context
 from deputy.database.sqlite import (
+    add_missing_planner_statistics,
     clean_orphan_entities,
     clean_stale_inheritance_rows,
     delete_branch_entities,
@@ -31,6 +32,7 @@ from deputy.database.sqlite import (
     init_schema,
     list_dependencies,
     open_database,
+    refresh_planner_statistics,
     set_metadata,
     update_mtime,
     upsert_branch_entities,
@@ -139,6 +141,7 @@ def run_sync(
         and not deps_changed
     ):
         conn.commit()
+        add_missing_planner_statistics(conn)
         conn.close()
         logger.info("sync complete — no project changes")
         return
@@ -148,6 +151,7 @@ def run_sync(
             if fmeta.logical_path in mtime_only:
                 update_mtime(conn, branch, fmeta.logical_path, fmeta.mtime)
         conn.commit()
+        add_missing_planner_statistics(conn)
         conn.close()
         logger.info("sync complete — mtime-only update for %d files", len(mtime_only))
         return
@@ -162,6 +166,7 @@ def run_sync(
 
     upsert_branch_entities(conn, branch, [r["id"] for r in records])
     upsert_branch_entities(conn, branch, dep_ids)
+    refresh_planner_statistics(conn)
     python_mro_results = resolve_all_inherits(conn, records, branch=branch)
 
     for record in records:
