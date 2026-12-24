@@ -76,6 +76,23 @@ def test_dependency_sync_indexes_installed_package_entities(tmp_path, monkeypatc
     assert "app.App" in project_paths
 
 
+def test_dependency_sync_indexes_a_module_in_a_declared_encoding(tmp_path, monkeypatch):
+    project, venv, site_packages = _make_project(tmp_path)
+    _install_package(site_packages, "acme-legacy", "acme_legacy", {})
+    (site_packages / "acme_legacy" / "rates.py").write_bytes(
+        b'# -*- coding: latin-1 -*-\nclass Tariff:\n    """Rate in \xe9cus."""\n'
+    )
+
+    conn = _sync_with_dependencies(tmp_path, monkeypatch, project, venv)
+    conn.close()
+    conn = _resync(tmp_path)
+
+    paths = {row["full_path"] for row in conn.execute("SELECT full_path FROM entities")}
+    assert "acme_legacy.rates.Tariff" in paths
+    assert "acme_billing.invoice.Invoice" in paths
+    assert "app.App" in paths
+
+
 def _make_project(tmp_path):
     project = tmp_path / "project"
     project.mkdir()

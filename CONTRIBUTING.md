@@ -4,7 +4,7 @@ deputy is a code intelligence CLI. It parses source with [deproc](https://github
 
 ## Development environment
 
-Python 3.12 or newer and [uv](https://docs.astral.sh/uv/) are required. CI runs the tests on Python 3.12 and 3.13.
+Python 3.12 or newer and [uv](https://docs.astral.sh/uv/) are required. CI runs the tests on Python 3.12, 3.13, 3.14 and 3.15.
 
 deputy installs its deproc dependencies as editable path sources from `../deproc` (see `[tool.uv.sources]` in `pyproject.toml`), so clone both repositories side by side:
 
